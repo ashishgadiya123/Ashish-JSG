@@ -1,0 +1,1412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Social Group Treasurer Ledger</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        @media print {
+            body * { visibility: hidden !important; }
+            #receipt-print-area, #receipt-print-area * { visibility: visible !important; }
+            #receipt-print-area {
+                position: fixed !important;
+                left: 0; top: 0; width: 100%;
+                padding: 24px !important;
+                background: #fff !important;
+                box-shadow: none !important;
+            }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+    <!-- App Lock Modal -->
+    <div id="lock-modal" class="fixed inset-0 bg-slate-900/90 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center">
+            <div class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto mb-3 text-xl font-bold">🔒</div>
+            <h2 class="text-lg font-bold text-slate-900">App Locked</h2>
+            <p class="text-xs text-slate-500 mt-1 mb-4">Enter your Master Password to open the Treasurer Ledger.</p>
+            <input id="lock-password-input" type="password" placeholder="Master Password" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none mb-2" onkeydown="if(event.key==='Enter') unlockApp()">
+            <p id="lock-error" class="text-xs text-rose-600 hidden mb-2">Incorrect password. Try again.</p>
+            <button onclick="unlockApp()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm transition">Unlock</button>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-3 min-w-0 cursor-pointer" onclick="switchTab('home')">
+                <img id="hdr-logo" src="" alt="" class="w-9 h-9 rounded-lg object-contain bg-white p-0.5 hidden">
+                <div class="min-w-0">
+                    <h1 id="hdr-group-name" class="text-sm sm:text-base font-bold truncate">Jain Social Group Sparkle</h1>
+                    <p id="hdr-period" class="text-[11px] text-slate-300">Period: 2027-28</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="sheet-status-badge" class="hidden sm:inline-block text-[11px] px-2.5 py-1 rounded-full bg-slate-700 text-slate-200 font-medium">Sheets: Offline</span>
+                <button onclick="syncToGoogleSheetNow()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition">Sync Sheet</button>
+            </div>
+        </div>
+        <!-- Nav Pills -->
+        <nav class="bg-slate-800 border-t border-slate-700/70">
+            <div class="max-w-6xl mx-auto px-3 py-1.5 flex gap-1.5 overflow-x-auto text-xs font-medium">
+                <button data-tab="home" onclick="switchTab('home')" class="nav-btn px-3 py-1.5 rounded-lg whitespace-nowrap bg-emerald-600 text-white">Home</button>
+                <button data-tab="setup" onclick="switchTab('setup')" class="nav-btn px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-200 hover:bg-slate-700">1. Master Setup</button>
+                <button data-tab="ledger" onclick="switchTab('ledger')" class="nav-btn px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-200 hover:bg-slate-700">Ledger</button>
+                <button data-tab="reports" onclick="switchTab('reports')" class="nav-btn px-3 py-1.5 rounded-lg whitespace-nowrap text-slate-200 hover:bg-slate-700">Reports</button>
+            </div>
+        </nav>
+    </header>
+
+    <!-- Running Balance Summary Strip -->
+    <div class="max-w-6xl w-full mx-auto px-4 pt-4">
+        <div class="grid grid-cols-3 gap-2 sm:gap-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm">
+                <p class="text-[11px] sm:text-xs text-slate-500 font-medium">Total Collected</p>
+                <p id="sum-in" class="text-base sm:text-2xl font-extrabold text-emerald-600 mt-0.5">₹0</p>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm">
+                <p class="text-[11px] sm:text-xs text-slate-500 font-medium">Total Spent</p>
+                <p id="sum-out" class="text-base sm:text-2xl font-extrabold text-rose-600 mt-0.5">₹0</p>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm">
+                <p class="text-[11px] sm:text-xs text-slate-500 font-medium">Running Balance</p>
+                <p id="sum-bal" class="text-base sm:text-2xl font-extrabold text-slate-900 mt-0.5">₹0</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Container -->
+    <main class="max-w-6xl w-full mx-auto px-4 py-5 flex-1">
+
+        <!-- HOME TAB -->
+        <section id="view-home" class="tab-view space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <button onclick="switchTab('setup')" class="text-left bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition">
+                    <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-lg font-bold mb-3">⚙️</div>
+                    <h3 class="font-bold text-slate-900">1. Master Setup</h3>
+                    <p class="text-xs text-slate-500 mt-1">Group info, logo, password, members, events & Google Sheet sync.</p>
+                </button>
+                <button onclick="openTxModal('income')" class="text-left bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-lg font-bold mb-3">₹+</div>
+                    <h3 class="font-bold text-slate-900">2. Income / Receipt</h3>
+                    <p class="text-xs text-slate-500 mt-1">Collect fees & donations with official printable receipts.</p>
+                </button>
+                <button onclick="openTxModal('expense')" class="text-left bg-white border border-slate-200 hover:border-rose-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition">
+                    <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center text-lg font-bold mb-3">₹−</div>
+                    <h3 class="font-bold text-slate-900">3. Add Expense</h3>
+                    <p class="text-xs text-slate-500 mt-1">Record single or event expenses with booking haste ref.</p>
+                </button>
+                <button onclick="openTxModal('advance')" class="text-left bg-white border border-slate-200 hover:border-amber-400 rounded-2xl p-5 shadow-sm hover:shadow-md transition">
+                    <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg font-bold mb-3">⇄</div>
+                    <h3 class="font-bold text-slate-900">4. Advance to Bearer</h3>
+                    <p class="text-xs text-slate-500 mt-1">Give or return on-account advance to office bearers.</p>
+                </button>
+            </div>
+
+            <!-- Quick Recent Ledger -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-bold text-slate-900 text-sm">Recent Transactions</h3>
+                    <button onclick="switchTab('ledger')" class="text-xs font-semibold text-emerald-600 hover:underline">View Full Ledger →</button>
+                </div>
+                <div id="recent-tx-list" class="divide-y divide-slate-100 text-sm"></div>
+            </div>
+        </section>
+
+        <!-- MASTER SETUP TAB -->
+        <section id="view-setup" class="tab-view hidden space-y-5">
+            <!-- Group Info & Password -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <h2 class="font-bold text-slate-900 mb-3">Group Info, Logo & Master Password</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Group Name</label>
+                        <input id="set-group-name" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Treasurer Name</label>
+                        <input id="set-treasurer-name" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Period</label>
+                        <select id="set-period" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            <option>2027-28</option>
+                            <option>2028-29</option>
+                            <option>2027-29 (Collective)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Master Password (App Lock)</label>
+                        <input id="set-password" type="password" placeholder="Leave blank for no lock" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    </div>
+                </div>
+                <div class="mt-3 flex flex-wrap items-center gap-3">
+                    <label class="text-xs font-medium text-slate-600">Organization Logo:
+                        <input id="set-logo-input" type="file" accept="image/*" onchange="handleLogoUpload(event)" class="ml-2 text-xs">
+                    </label>
+                    <button onclick="clearLogo()" class="text-xs text-rose-600 hover:underline">Remove Logo</button>
+                    <button onclick="saveGroupSettings()" class="ml-auto bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Save Info</button>
+                </div>
+            </div>
+
+            <!-- Google Sheets Ledger Sync -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                        <h2 class="font-bold text-slate-900">Google Sheets Ledger Sync</h2>
+                        <p class="text-xs text-slate-500">Maintains 5 live tabs: Ledger, Members, Event_Summary, Source_Summary, Office_Bearers.</p>
+                    </div>
+                    <a id="open-sheet-link" href="#" target="_blank" class="hidden text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100">Open Sheet ↗</a>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Google OAuth Client ID</label>
+                        <input id="client-id-input" type="text" placeholder="...apps.googleusercontent.com" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Existing Google Sheet ID (Optional)</label>
+                        <input id="sheet-id-input" type="text" placeholder="Leave blank to auto-create" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs">
+                    </div>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                    <button onclick="connectGoogleSheets()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl">Connect Sheets</button>
+                    <button onclick="syncToGoogleSheetNow()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Sync Now</button>
+                </div>
+            </div>
+
+            <!-- Members Master with Excel/CSV Bulk Upload -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h2 class="font-bold text-slate-900">Members (Name & Mobile)</h2>
+                    <label class="cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 py-1.5 rounded-xl">
+                        + Bulk Upload Excel/CSV
+                        <input type="file" accept=".xlsx,.xls,.csv" onchange="handleMemberBulkUpload(event)" class="hidden">
+                    </label>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2 mb-3">
+                    <input id="new-member-name" type="text" placeholder="Member Name" class="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    <input id="new-member-mobile" type="text" placeholder="Mobile Number" class="sm:w-48 px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    <button onclick="addMember()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Add Member</button>
+                </div>
+                <div id="members-list" class="max-h-64 overflow-y-auto divide-y divide-slate-100 text-sm"></div>
+            </div>
+
+            <!-- Other Master Lists -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm" data-master="feeTypes"></div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm" data-master="events"></div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm" data-master="categories"></div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm" data-master="bearers"></div>
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm md:col-span-2" data-master="modes"></div>
+            </div>
+        </section>
+
+        <!-- LEDGER TAB -->
+        <section id="view-ledger" class="tab-view hidden space-y-4">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h2 class="font-bold text-slate-900">Complete Ledger</h2>
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                        <input id="ledger-search" type="text" oninput="renderLedger()" placeholder="Search ref, name, event, details..." class="px-3 py-1.5 border border-slate-300 rounded-xl text-xs flex-1 sm:w-56">
+                        <button onclick="exportLedgerCSV()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap">Export CSV</button>
+                        <button onclick="exportSectionPDF('ledger-export-area', 'Complete_Ledger.pdf')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap">Export PDF</button>
+                    </div>
+                </div>
+                <div id="ledger-export-area" class="overflow-x-auto bg-white">
+                    <table class="w-full text-xs text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-100 text-slate-600 uppercase">
+                                <th class="p-2.5">Date</th>
+                                <th class="p-2.5">Ref</th>
+                                <th class="p-2.5">Type</th>
+                                <th class="p-2.5">Party / Towards</th>
+                                <th class="p-2.5">Mode</th>
+                                <th class="p-2.5 text-right">In (₹)</th>
+                                <th class="p-2.5 text-right">Out (₹)</th>
+                                <th class="p-2.5 text-right">Balance</th>
+                                <th class="p-2.5 text-center">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ledger-tbody" class="divide-y divide-slate-100"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- REPORTS TAB -->
+        <section id="view-reports" class="tab-view hidden space-y-4">
+            <div class="flex flex-wrap gap-2">
+                <button onclick="switchReport('events')" data-rep="events" class="rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-slate-900 text-white">Event-wise</button>
+                <button onclick="switchReport('sources')" data-rep="sources" class="rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700">Source-wise</button>
+                <button onclick="switchReport('payers')" data-rep="payers" class="rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700">Payer-wise</button>
+                <button onclick="switchReport('bearers')" data-rep="bearers" class="rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700">Office Bearer Accounts</button>
+                <button onclick="switchReport('members')" data-rep="members" class="rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700">Member Receipts</button>
+                <button onclick="exportSectionPDF('report-export-area', 'Treasurer_Report.pdf')" class="ml-auto text-xs font-semibold px-3 py-2 rounded-xl bg-rose-600 text-white">Export PDF</button>
+            </div>
+            <div id="report-export-area" class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm overflow-x-auto">
+                <h2 id="report-title" class="font-bold text-slate-900 mb-3">Event-wise Expense Report</h2>
+                <div id="report-content"></div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Transaction Modal (All Fields Optional) -->
+    <div id="tx-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-40 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <h3 id="tx-modal-title" class="font-bold text-slate-900">New Entry</h3>
+                <button onclick="closeTxModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+            </div>
+            <form id="tx-form" onsubmit="saveTransaction(event)" class="p-5 overflow-y-auto space-y-3 text-sm">
+                <input type="hidden" id="tx-type">
+                <input type="hidden" id="tx-edit-id">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Date (Optional)</label>
+                        <input id="tx-date" type="date" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Mode / Source (Optional)</label>
+                        <select id="tx-mode" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"></select>
+                    </div>
+                </div>
+
+                <!-- Income: Received From (Name-only dropdown, searchable by mobile) -->
+                <div id="wrap-income-party" class="hidden">
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Received From (Type Name or Mobile)</label>
+                    <input id="tx-member-input" list="members-datalist" oninput="resolveMemberByMobile(this)" onchange="resolveMemberByMobile(this)" onblur="resolveMemberByMobile(this)" placeholder="Search by name or mobile..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                    <datalist id="members-datalist"></datalist>
+                </div>
+
+                <!-- Expense: Vendor / Party -->
+                <div id="wrap-expense-party" class="hidden space-y-2">
+                    <div class="flex items-center justify-between">
+                        <label class="block text-xs font-semibold text-slate-700">Expense Items (Add Multiple for this Event)</label>
+                        <button type="button" onclick="addExpenseRow()" class="text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-lg">+ Add Item</button>
+                    </div>
+                    <div id="expense-rows-container" class="space-y-2"></div>
+                    <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">
+                        <span class="font-medium text-slate-600">Total Expense</span>
+                        <span id="expense-multi-total" class="font-extrabold text-rose-600 text-sm">₹0</span>
+                    </div>
+                </div>
+
+                <!-- Advance: Bearer & Direction -->
+                <div id="wrap-advance" class="hidden grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Office Bearer</label>
+                        <select id="tx-bearer-select" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Advance Action</label>
+                        <select id="tx-adv-dir" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white">
+                            <option value="given">Give Advance (Out)</option>
+                            <option value="returned">Return / Pay Back (In)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="wrap-towards" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label id="lbl-towards" class="block text-xs font-medium text-slate-600 mb-1">Towards / Event (Optional)</label>
+                        <select id="tx-towards" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"></select>
+                    </div>
+                    <div id="wrap-category" class="hidden">
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Category (Optional)</label>
+                        <select id="tx-category" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"></select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div id="wrap-single-amount">
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Amount (₹) (Optional)</label>
+                        <input id="tx-amount" type="number" step="0.01" placeholder="0" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-semibold">
+                    </div>
+                    <div>
+                        <label id="lbl-collector" class="block text-xs font-medium text-slate-600 mb-1">Received / Paid By (Optional)</label>
+                        <select id="tx-collector" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white"></select>
+                    </div>
+                </div>
+
+                <div id="wrap-haste" class="hidden">
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Booking Haste Reference (Optional)</label>
+                    <input id="tx-haste" type="text" placeholder="Optional reference..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                </div>
+
+                <div id="wrap-single-details">
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Details / Notes (Optional)</label>
+                    <input id="tx-details" type="text" placeholder="Description..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                </div>
+
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeTxModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-600">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Save & View Receipt</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Soft Receipt / Voucher Modal -->
+    <div id="receipt-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden">
+            <div id="receipt-print-area" class="p-6 overflow-y-auto flex-1 bg-white">
+                <div class="text-center mb-5">
+                    <img id="rcp-logo" src="" alt="" class="h-14 mx-auto object-contain mb-2 hidden">
+                    <h2 id="rcp-group-name" class="text-xl font-extrabold text-slate-900">Jain Social Group Sparkle</h2>
+                    <p id="rcp-period" class="text-xs text-slate-500 mt-0.5">Period: 2027-28</p>
+                    <span id="rcp-badge" class="inline-block mt-2.5 px-4 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold tracking-wider uppercase">OFFICIAL RECEIPT</span>
+                </div>
+                <div class="border-t border-slate-200 pt-4 space-y-2.5 text-sm">
+                    <div class="flex justify-between gap-4 no-print">
+                        <span class="text-slate-500">Ref / Voucher No:</span>
+                        <span id="rcp-ref" class="font-bold text-slate-900 font-mono">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span class="text-slate-500">Date:</span>
+                        <span id="rcp-date" class="font-semibold text-slate-900">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span id="rcp-party-lbl" class="text-slate-500">Received From:</span>
+                        <span id="rcp-party" class="font-bold text-slate-900 text-right">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span class="text-slate-500">Towards:</span>
+                        <span id="rcp-towards" class="font-semibold text-slate-900 text-right">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span class="text-slate-500">Mode / Source:</span>
+                        <span id="rcp-mode" class="font-semibold text-slate-900 text-right">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span id="rcp-by-lbl" class="text-slate-500">Received By:</span>
+                        <span id="rcp-by" class="font-semibold text-slate-900 text-right">-</span>
+                    </div>
+                    <div class="flex justify-between gap-4">
+                        <span class="text-slate-500">Details:</span>
+                        <span id="rcp-details" class="text-slate-800 text-right">-</span>
+                    </div>
+                </div>
+                <div class="mt-5 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 flex items-center justify-between">
+                    <span class="font-bold text-slate-700 text-sm">Amount</span>
+                    <span id="rcp-amount" class="text-2xl font-extrabold text-emerald-700">₹0</span>
+                </div>
+                <div class="mt-6 pt-4 border-t border-slate-200 text-right">
+                    <p id="rcp-treasurer" class="text-xs font-bold text-slate-900">Ashish Jain</p>
+                    <p class="text-[11px] text-slate-500">Treasurer</p>
+                </div>
+            </div>
+            <!-- Pinned Action Bar -->
+            <div class="shrink-0 bg-slate-50 border-t border-slate-200 px-4 py-3 flex items-center justify-end gap-2 no-print">
+                <button onclick="editCurrentReceipt()" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold">Edit</button>
+                <button onclick="copyReceiptText()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Copy Text</button>
+                <button onclick="exportReceiptPDF()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">PDF</button>
+                <button onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">Print</button>
+                <button onclick="closeReceiptModal()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Inline Edit Modal (replaces prompt/alert) -->
+    <div id="edit-modal" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5">
+            <h3 id="edit-modal-title" class="font-bold text-slate-900 mb-3">Edit Item</h3>
+            <div class="space-y-2.5">
+                <input id="edit-val-1" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm">
+                <input id="edit-val-2" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm hidden">
+            </div>
+            <div class="mt-4 flex justify-end gap-2">
+                <button onclick="closeEditModal()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold">Cancel</button>
+                <button id="edit-save-btn" class="px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg hidden z-50"></div>
+
+    <script>
+        const STORAGE_KEY = 'jsg_treasurer_state_v2';
+        let accessToken = null;
+        let syncTimer = null;
+        let activeReport = 'events';
+        let currentReceiptTx = null;
+
+        const defaultState = {
+            settings: {
+                groupName: 'Jain Social Group Sparkle',
+                treasurerName: 'Ashish Jain',
+                period: '2027-28',
+                password: '',
+                logo: '',
+                clientId: '',
+                sheetId: ''
+            },
+            seq: { rcp: 0, exp: 0, adv: 0 },
+            members: [
+                { name: 'Ashish Jangara', mobile: '7568117174' }
+            ],
+            feeTypes: ['Annual Fee - Year 1 (2027-28)', 'Annual Fee - Year 2 (2028-29)', 'Donation / Sponsorship'],
+            events: ['Installation Ceremony', 'Diwali Celebration', 'Annual Picnic'],
+            categories: ['Venue & Decor', 'Food & Catering', 'Printing & Misc'],
+            bearers: ['Ashish Jain', 'Sanmati Raonka', 'Ujjwal Kala'],
+            modes: ['Cash', 'UPI', 'Bank Transfer', 'Cheque'],
+            transactions: []
+        };
+
+        let state = loadState();
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return structuredClone(defaultState);
+                const parsed = JSON.parse(raw);
+                return {
+                    ...structuredClone(defaultState),
+                    ...parsed,
+                    settings: { ...defaultState.settings, ...(parsed.settings || {}) },
+                    seq: { ...defaultState.seq, ...(parsed.seq || {}) }
+                };
+            } catch (e) {
+                return structuredClone(defaultState);
+            }
+        }
+
+        function saveState() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            renderApp();
+            scheduleSheetSync();
+        }
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.classList.remove('hidden');
+            clearTimeout(t._timer);
+            t._timer = setTimeout(() => t.classList.add('hidden'), 2600);
+        }
+
+        function formatINR(n) {
+            return '₹' + Number(n || 0).toLocaleString('en-IN');
+        }
+
+        // App Lock
+        function checkAppLock() {
+            const modal = document.getElementById('lock-modal');
+            if (state.settings.password) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                document.getElementById('lock-password-input').focus();
+            } else {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function unlockApp() {
+            const val = document.getElementById('lock-password-input').value;
+            if (val === state.settings.password) {
+                document.getElementById('lock-modal').classList.add('hidden');
+                document.getElementById('lock-modal').classList.remove('flex');
+                document.getElementById('lock-error').classList.add('hidden');
+                document.getElementById('lock-password-input').value = '';
+            } else {
+                document.getElementById('lock-error').classList.remove('hidden');
+            }
+        }
+
+        // Navigation
+        function switchTab(tab) {
+            document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
+            document.getElementById('view-' + tab).classList.remove('hidden');
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                if (btn.dataset.tab === tab) {
+                    btn.classList.add('bg-emerald-600', 'text-white');
+                    btn.classList.remove('text-slate-200');
+                } else {
+                    btn.classList.remove('bg-emerald-600', 'text-white');
+                    btn.classList.add('text-slate-200');
+                }
+            });
+            if (tab === 'ledger') renderLedger();
+            if (tab === 'reports') renderReport();
+        }
+
+        // Render App
+        function renderApp() {
+            const s = state.settings;
+            document.getElementById('hdr-group-name').textContent = s.groupName || 'Social Group';
+            document.getElementById('hdr-period').textContent = 'Period: ' + (s.period || '');
+            const hdrLogo = document.getElementById('hdr-logo');
+            if (s.logo) { hdrLogo.src = s.logo; hdrLogo.classList.remove('hidden'); }
+            else { hdrLogo.classList.add('hidden'); }
+
+            document.getElementById('set-group-name').value = s.groupName || '';
+            document.getElementById('set-treasurer-name').value = s.treasurerName || '';
+            document.getElementById('set-period').value = s.period || '2027-28';
+            document.getElementById('set-password').value = s.password || '';
+            document.getElementById('client-id-input').value = s.clientId || '';
+            document.getElementById('sheet-id-input').value = s.sheetId || '';
+
+            const openLink = document.getElementById('open-sheet-link');
+            if (s.sheetId) {
+                openLink.href = `https://docs.google.com/spreadsheets/d/${s.sheetId}/edit`;
+                openLink.classList.remove('hidden');
+            } else {
+                openLink.classList.add('hidden');
+            }
+
+            let totalIn = 0, totalOut = 0;
+            state.transactions.forEach(t => {
+                totalIn += Number(t.inAmt || 0);
+                totalOut += Number(t.outAmt || 0);
+            });
+            document.getElementById('sum-in').textContent = formatINR(totalIn);
+            document.getElementById('sum-out').textContent = formatINR(totalOut);
+            document.getElementById('sum-bal').textContent = formatINR(totalIn - totalOut);
+
+            renderRecent();
+            renderMembers();
+            renderMasters();
+            renderLedger();
+            renderReport();
+        }
+
+        function renderRecent() {
+            const box = document.getElementById('recent-tx-list');
+            const list = [...state.transactions].slice(-5).reverse();
+            if (!list.length) {
+                box.innerHTML = '<p class="text-xs text-slate-400 py-4 text-center">No entries yet. Use the cards above to add your first entry.</p>';
+                return;
+            }
+            box.innerHTML = list.map(t => `
+                <div class="py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50 px-2 rounded-lg" onclick="openReceipt('${t.id}')">
+                    <div class="min-w-0">
+                        <p class="font-semibold text-slate-900 truncate">${t.party || t.towards || t.type}</p>
+                        <p class="text-[11px] text-slate-500">${t.date || 'No date'} • ${t.ref} • ${t.mode || '-'}</p>
+                    </div>
+                    <span class="font-bold text-sm shrink-0 ${t.inAmt ? 'text-emerald-600' : 'text-rose-600'}">
+                        ${t.inAmt ? '+' + formatINR(t.inAmt) : '−' + formatINR(t.outAmt)}
+                    </span>
+                </div>
+            `).join('');
+        }
+
+        // Settings & Logo
+        function saveGroupSettings() {
+            state.settings.groupName = document.getElementById('set-group-name').value.trim();
+            state.settings.treasurerName = document.getElementById('set-treasurer-name').value.trim();
+            state.settings.period = document.getElementById('set-period').value;
+            state.settings.password = document.getElementById('set-password').value;
+            saveState();
+            showToast('Group settings saved');
+        }
+
+        function handleLogoUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                state.settings.logo = reader.result;
+                saveState();
+                showToast('Logo updated');
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function clearLogo() {
+            state.settings.logo = '';
+            saveState();
+            showToast('Logo removed');
+        }
+
+        // Members & Bulk Upload
+        function renderMembers() {
+            const el = document.getElementById('members-list');
+            const dl = document.getElementById('members-datalist');
+            dl.innerHTML = state.members.map(m => `<option value="${m.name}"></option>`).join('');
+            if (!state.members.length) {
+                el.innerHTML = '<p class="text-xs text-slate-400 py-3">No members added.</p>';
+                return;
+            }
+            el.innerHTML = state.members.map((m, i) => `
+                <div class="py-2 flex items-center justify-between gap-2">
+                    <div>
+                        <span class="font-medium text-slate-900">${m.name}</span>
+                        <span class="text-xs text-slate-500 ml-2">${m.mobile || ''}</span>
+                    </div>
+                    <div class="flex gap-2 text-xs">
+                        <button onclick="openEditMember(${i})" class="text-emerald-600 hover:underline font-medium">Edit</button>
+                        <button onclick="deleteMember(${i})" class="text-rose-600 hover:underline font-medium">Delete</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function addMember() {
+            const name = document.getElementById('new-member-name').value.trim();
+            const mobile = document.getElementById('new-member-mobile').value.trim();
+            if (!name) return showToast('Enter member name');
+            state.members.push({ name, mobile });
+            document.getElementById('new-member-name').value = '';
+            document.getElementById('new-member-mobile').value = '';
+            saveState();
+            showToast('Member added');
+        }
+
+        function openEditMember(i) {
+            const m = state.members[i];
+            document.getElementById('edit-modal-title').textContent = 'Edit Member';
+            document.getElementById('edit-val-1').value = m.name;
+            document.getElementById('edit-val-2').value = m.mobile || '';
+            document.getElementById('edit-val-2').classList.remove('hidden');
+            document.getElementById('edit-modal').classList.remove('hidden');
+            document.getElementById('edit-modal').classList.add('flex');
+            document.getElementById('edit-save-btn').onclick = () => {
+                state.members[i] = {
+                    name: document.getElementById('edit-val-1').value.trim(),
+                    mobile: document.getElementById('edit-val-2').value.trim()
+                };
+                closeEditModal();
+                saveState();
+                showToast('Member updated');
+            };
+        }
+
+        function deleteMember(i) {
+            state.members.splice(i, 1);
+            saveState();
+        }
+
+        function handleMemberBulkUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                try {
+                    const wb = XLSX.read(ev.target.result, { type: 'array' });
+                    const ws = wb.Sheets[wb.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+                    let count = 0;
+                    rows.forEach((r, idx) => {
+                        if (!r[0]) return;
+                        const name = String(r[0]).trim();
+                        if (idx === 0 && name.toLowerCase() === 'name') return;
+                        const mobile = r[1] ? String(r[1]).trim() : '';
+                        state.members.push({ name, mobile });
+                        count++;
+                    });
+                    saveState();
+                    showToast(`Imported ${count} members`);
+                } catch (err) {
+                    showToast('Could not read Excel/CSV file');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+            e.target.value = '';
+        }
+
+        function resolveMemberByMobile(input) {
+            const val = input.value.trim();
+            if (!val) return;
+            const match = state.members.find(m => m.mobile && m.mobile === val);
+            if (match) input.value = match.name;
+        }
+
+        // Generic Masters
+        const masterMeta = {
+            feeTypes: 'Fee Types',
+            events: 'Events',
+            categories: 'Expense Categories',
+            bearers: 'Office Bearers / Paid By',
+            modes: 'Payment Modes / Sources'
+        };
+
+        function renderMasters() {
+            document.querySelectorAll('[data-master]').forEach(box => {
+                const key = box.dataset.master;
+                const items = state[key] || [];
+                box.innerHTML = `
+                    <h3 class="font-bold text-slate-900 text-sm mb-2">${masterMeta[key]}</h3>
+                    <div class="flex gap-2 mb-2">
+                        <input id="add-${key}" type="text" placeholder="Add new..." class="flex-1 px-3 py-1.5 border border-slate-300 rounded-xl text-xs">
+                        <button onclick="addMasterItem('${key}')" class="bg-slate-900 text-white text-xs font-semibold px-3 py-1.5 rounded-xl">Add</button>
+                    </div>
+                    <div class="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
+                        ${items.map((it, i) => `
+                            <div class="py-1.5 flex items-center justify-between gap-2">
+                                <span>${it}</span>
+                                <div class="flex gap-2">
+                                    <button onclick="openEditMaster('${key}', ${i})" class="text-emerald-600 hover:underline">Edit</button>
+                                    <button onclick="deleteMasterItem('${key}', ${i})" class="text-rose-600 hover:underline">Delete</button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+            });
+        }
+
+        function addMasterItem(key) {
+            const inp = document.getElementById('add-' + key);
+            const v = inp.value.trim();
+            if (!v) return;
+            state[key].push(v);
+            inp.value = '';
+            saveState();
+        }
+
+        function openEditMaster(key, i) {
+            document.getElementById('edit-modal-title').textContent = 'Edit ' + masterMeta[key];
+            document.getElementById('edit-val-1').value = state[key][i];
+            document.getElementById('edit-val-2').classList.add('hidden');
+            document.getElementById('edit-modal').classList.remove('hidden');
+            document.getElementById('edit-modal').classList.add('flex');
+            document.getElementById('edit-save-btn').onclick = () => {
+                const v = document.getElementById('edit-val-1').value.trim();
+                if (v) state[key][i] = v;
+                closeEditModal();
+                saveState();
+            };
+        }
+
+        function deleteMasterItem(key, i) {
+            state[key].splice(i, 1);
+            saveState();
+        }
+
+        function closeEditModal() {
+            document.getElementById('edit-modal').classList.add('hidden');
+            document.getElementById('edit-modal').classList.remove('flex');
+        }
+
+        // Transaction Modal
+        function populateSelect(id, items, allowEmpty = true) {
+            const el = document.getElementById(id);
+            el.innerHTML = (allowEmpty ? '<option value="">-- Select --</option>' : '') +
+                items.map(v => `<option value="${v}">${v}</option>`).join('');
+        }
+
+        function openTxModal(type) {
+            document.getElementById('tx-form').reset();
+            document.getElementById('tx-type').value = type;
+            document.getElementById('tx-edit-id').value = '';
+            document.getElementById('tx-date').value = new Date().toISOString().slice(0, 10);
+
+            populateSelect('tx-mode', state.modes);
+            populateSelect('tx-collector', state.bearers);
+            populateSelect('tx-bearer-select', state.bearers, false);
+
+            document.getElementById('wrap-income-party').classList.toggle('hidden', type !== 'income');
+            document.getElementById('wrap-expense-party').classList.toggle('hidden', type !== 'expense');
+            document.getElementById('wrap-advance').classList.toggle('hidden', type !== 'advance');
+            document.getElementById('wrap-towards').classList.toggle('hidden', type === 'advance');
+            document.getElementById('wrap-category').classList.add('hidden');
+            document.getElementById('wrap-single-amount').classList.toggle('hidden', type === 'expense');
+            document.getElementById('wrap-single-details').classList.toggle('hidden', type === 'expense');
+            document.getElementById('wrap-haste').classList.toggle('hidden', type !== 'expense');
+
+            if (type === 'income') {
+                document.getElementById('tx-modal-title').textContent = 'New Income / Receipt';
+                document.getElementById('lbl-towards').textContent = 'Fee Type (Optional)';
+                document.getElementById('lbl-collector').textContent = 'Received By (Optional)';
+                populateSelect('tx-towards', state.feeTypes);
+            } else if (type === 'expense') {
+                document.getElementById('tx-modal-title').textContent = 'New Expense Voucher (Multiple Items)';
+                document.getElementById('lbl-towards').textContent = 'Event (Optional)';
+                document.getElementById('lbl-collector').textContent = 'Paid By (Optional)';
+                populateSelect('tx-towards', state.events);
+                document.getElementById('expense-rows-container').innerHTML = '';
+                addExpenseRow();
+                updateExpenseMultiTotal();
+            } else {
+                document.getElementById('tx-modal-title').textContent = 'Advance / On-Account to Office Bearer';
+                document.getElementById('lbl-collector').textContent = 'Processed By (Optional)';
+            }
+
+            document.getElementById('tx-modal').classList.remove('hidden');
+            document.getElementById('tx-modal').classList.add('flex');
+        }
+
+        function addExpenseRow() {
+            const container = document.getElementById('expense-rows-container');
+            const row = document.createElement('div');
+            row.className = 'exp-row bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2';
+            const catOptions = ['<option value="">-- Category (Optional) --</option>', ...state.categories.map(c => `<option value="${c}">${c}</option>`)].join('');
+            row.innerHTML = `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input type="text" placeholder="Vendor / Party (Optional)" class="exp-vendor w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs">
+                    <select class="exp-cat w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs">${catOptions}</select>
+                </div>
+                <div class="flex items-center gap-2">
+                    <input type="number" step="0.01" placeholder="Amount ₹" oninput="updateExpenseMultiTotal()" class="exp-amt w-32 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold">
+                    <input type="text" placeholder="Details / Note (Optional)" class="exp-det flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs">
+                    <button type="button" onclick="removeExpenseRow(this)" title="Remove item" class="text-rose-500 hover:text-rose-700 font-bold text-base px-1 leading-none">&times;</button>
+                </div>
+            `;
+            container.appendChild(row);
+        }
+
+        function removeExpenseRow(btn) {
+            const container = document.getElementById('expense-rows-container');
+            if (container.children.length <= 1) return;
+            btn.closest('.exp-row').remove();
+            updateExpenseMultiTotal();
+        }
+
+        function updateExpenseMultiTotal() {
+            let total = 0;
+            document.querySelectorAll('#expense-rows-container .exp-amt').forEach(inp => {
+                total += Number(inp.value || 0);
+            });
+            const el = document.getElementById('expense-multi-total');
+            if (el) el.textContent = formatINR(total);
+        }
+
+        function closeTxModal() {
+            document.getElementById('tx-modal').classList.add('hidden');
+            document.getElementById('tx-modal').classList.remove('flex');
+        }
+
+        function saveTransaction(e) {
+            e.preventDefault();
+            const type = document.getElementById('tx-type').value;
+            const editId = document.getElementById('tx-edit-id').value;
+            const date = document.getElementById('tx-date').value;
+            const mode = document.getElementById('tx-mode').value;
+            const amount = Number(document.getElementById('tx-amount').value || 0);
+            const collector = document.getElementById('tx-collector').value;
+            const details = document.getElementById('tx-details').value.trim();
+
+            if (editId) {
+                const idx = state.transactions.findIndex(t => t.id === editId);
+                if (idx === -1) return closeTxModal();
+                const existing = state.transactions[idx];
+                if (type === 'expense') {
+                    const towards = document.getElementById('tx-towards').value;
+                    const haste = document.getElementById('tx-haste').value.trim();
+                    const firstRow = document.querySelector('#expense-rows-container .exp-row');
+                    const party = firstRow ? firstRow.querySelector('.exp-vendor').value.trim() : existing.party;
+                    const category = firstRow ? firstRow.querySelector('.exp-cat').value : existing.category;
+                    const outAmt = firstRow ? Number(firstRow.querySelector('.exp-amt').value || 0) : existing.outAmt;
+                    const rowDetails = firstRow ? firstRow.querySelector('.exp-det').value.trim() : existing.details;
+                    state.transactions[idx] = { ...existing, date, mode, party, towards, category, haste, collector, details: rowDetails, inAmt: 0, outAmt };
+                } else if (type === 'income') {
+                    const party = document.getElementById('tx-member-input').value.trim();
+                    const towards = document.getElementById('tx-towards').value;
+                    state.transactions[idx] = { ...existing, date, mode, party, towards, collector, details, inAmt: amount, outAmt: 0 };
+                } else {
+                    const party = document.getElementById('tx-bearer-select').value || existing.party;
+                    const advDir = document.getElementById('tx-adv-dir').value;
+                    const towards = advDir === 'given' ? 'Advance Given' : 'Advance Returned';
+                    state.transactions[idx] = {
+                        ...existing, date, mode, party, towards, collector, details, advDir,
+                        inAmt: advDir === 'returned' ? amount : 0,
+                        outAmt: advDir === 'given' ? amount : 0
+                    };
+                }
+                closeTxModal();
+                saveState();
+                showToast('Voucher updated');
+                openReceipt(editId);
+                return;
+            }
+
+            let prefix = 'RCP', party = '', towards = '', category = '', haste = '', inAmt = 0, outAmt = 0, advDir = '';
+            if (type === 'income') {
+                prefix = 'RCP';
+                state.seq.rcp = (state.seq.rcp || 0) + 1;
+                party = document.getElementById('tx-member-input').value.trim();
+                towards = document.getElementById('tx-towards').value;
+                inAmt = amount;
+            } else if (type === 'expense') {
+                const towardsEv = document.getElementById('tx-towards').value;
+                const hasteRef = document.getElementById('tx-haste').value.trim();
+                const rows = [...document.querySelectorAll('#expense-rows-container .exp-row')];
+                let lastTxId = null;
+                rows.forEach(r => {
+                    const vendor = r.querySelector('.exp-vendor').value.trim();
+                    const cat = r.querySelector('.exp-cat').value;
+                    const amt = Number(r.querySelector('.exp-amt').value || 0);
+                    const det = r.querySelector('.exp-det').value.trim();
+                    state.seq.exp = (state.seq.exp || 0) + 1;
+                    const txExp = {
+                        id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                        ref: `EXP-${String(state.seq.exp).padStart(4, '0')}`,
+                        type: 'expense',
+                        date, mode,
+                        party: vendor,
+                        towards: towardsEv,
+                        category: cat,
+                        haste: hasteRef,
+                        collector,
+                        details: det,
+                        inAmt: 0,
+                        outAmt: amt,
+                        advDir: ''
+                    };
+                    state.transactions.push(txExp);
+                    lastTxId = txExp.id;
+                });
+                closeTxModal();
+                saveState();
+                if (rows.length > 1) showToast(`Saved ${rows.length} expense items`);
+                if (lastTxId) openReceipt(lastTxId);
+                return;
+            } else {
+                prefix = 'ADV';
+                state.seq.adv = (state.seq.adv || 0) + 1;
+                party = document.getElementById('tx-bearer-select').value || (state.bearers[0] || '');
+                advDir = document.getElementById('tx-adv-dir').value;
+                towards = advDir === 'given' ? 'Advance Given' : 'Advance Returned';
+                if (advDir === 'given') outAmt = amount;
+                else inAmt = amount;
+            }
+
+            const num = prefix === 'RCP' ? state.seq.rcp : state.seq.adv;
+            const tx = {
+                id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                ref: `${prefix}-${String(num).padStart(4, '0')}`,
+                type, date, mode, party, towards, category, haste, collector, details, inAmt, outAmt, advDir
+            };
+            state.transactions.push(tx);
+            closeTxModal();
+            saveState();
+            openReceipt(tx.id);
+        }
+
+        function deleteTransaction(id) {
+            state.transactions = state.transactions.filter(t => t.id !== id);
+            saveState();
+            showToast('Entry deleted');
+        }
+
+        // Ledger
+        function renderLedger() {
+            const tbody = document.getElementById('ledger-tbody');
+            const q = (document.getElementById('ledger-search').value || '').toLowerCase();
+            let bal = 0;
+            const rows = state.transactions.map(t => {
+                bal += Number(t.inAmt || 0) - Number(t.outAmt || 0);
+                return { ...t, bal };
+            }).filter(t => {
+                if (!q) return true;
+                return [t.ref, t.party, t.towards, t.details, t.mode, t.type].join(' ').toLowerCase().includes(q);
+            });
+
+            if (!rows.length) {
+                tbody.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">No matching transactions.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = rows.map(t => `
+                <tr class="hover:bg-slate-50">
+                    <td class="p-2.5 whitespace-nowrap">${t.date || '-'}</td>
+                    <td class="p-2.5 font-mono whitespace-nowrap">${t.ref}</td>
+                    <td class="p-2.5 capitalize">${t.type}</td>
+                    <td class="p-2.5">${t.party || '-'} ${t.towards ? '<span class="text-slate-400">(' + t.towards + ')</span>' : ''}</td>
+                    <td class="p-2.5">${t.mode || '-'}</td>
+                    <td class="p-2.5 text-right text-emerald-600 font-semibold">${t.inAmt ? formatINR(t.inAmt) : '-'}</td>
+                    <td class="p-2.5 text-right text-rose-600 font-semibold">${t.outAmt ? formatINR(t.outAmt) : '-'}</td>
+                    <td class="p-2.5 text-right font-bold">${formatINR(t.bal)}</td>
+                    <td class="p-2.5 text-center whitespace-nowrap">
+                        <button onclick="openReceipt('${t.id}')" class="text-emerald-600 hover:underline font-medium mr-2">View</button>
+                        <button onclick="openEditTxModal('${t.id}')" class="text-amber-600 hover:underline font-medium mr-2">Edit</button>
+                        <button onclick="deleteTransaction('${t.id}')" class="text-rose-600 hover:underline font-medium">Del</button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function exportLedgerCSV() {
+            if (!state.transactions.length) return showToast('No transactions to export');
+            const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            let bal = 0;
+            const rows = [['Date', 'Ref', 'Type', 'Event/Towards', 'Party', 'Category', 'Mode', 'In', 'Out', 'Balance', 'Collector/Payer', 'Haste', 'Details']];
+            state.transactions.forEach(t => {
+                bal += Number(t.inAmt || 0) - Number(t.outAmt || 0);
+                rows.push([t.date || '', t.ref, t.type, t.towards || '', t.party || '', t.category || '', t.mode || '', t.inAmt || 0, t.outAmt || 0, bal, t.collector || '', t.haste || '', t.details || '']);
+            });
+            const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Ledger_${(state.settings.period || 'All').replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Ledger CSV exported');
+        }
+
+        // Reports with Details Column
+        function switchReport(rep) {
+            activeReport = rep;
+            document.querySelectorAll('.rep-btn').forEach(b => {
+                if (b.dataset.rep === rep) {
+                    b.className = 'rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-slate-900 text-white';
+                } else {
+                    b.className = 'rep-btn text-xs font-semibold px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700';
+                }
+            });
+            renderReport();
+        }
+
+        function renderReport() {
+            const titleEl = document.getElementById('report-title');
+            const out = document.getElementById('report-content');
+            const txs = state.transactions;
+
+            if (activeReport === 'events') {
+                titleEl.textContent = 'Event-wise Expense Report (Click a row to drill down)';
+                const map = {};
+                txs.filter(t => t.type === 'expense').forEach(t => {
+                    const k = t.towards || 'Unspecified';
+                    if (!map[k]) map[k] = { count: 0, total: 0, details: new Set(), items: [] };
+                    map[k].count++;
+                    map[k].total += Number(t.outAmt || 0);
+                    if (t.details) map[k].details.add(t.details);
+                    map[k].items.push(t);
+                });
+                out.innerHTML = buildDrillTable(['Event', 'Items', 'Details', 'Total Expense'], Object.entries(map).map(([k, v]) => ({
+                    cells: [k, v.count, [...v.details].join(', ') || '-', formatINR(v.total)],
+                    items: v.items
+                })));
+            } else if (activeReport === 'sources') {
+                titleEl.textContent = 'Source-wise Summary Report (Click a row to drill down)';
+                const map = {};
+                txs.forEach(t => {
+                    const k = t.mode || 'Unspecified';
+                    if (!map[k]) map[k] = { inA: 0, outA: 0, details: new Set(), items: [] };
+                    map[k].inA += Number(t.inAmt || 0);
+                    map[k].outA += Number(t.outAmt || 0);
+                    if (t.details) map[k].details.add(t.details);
+                    map[k].items.push(t);
+                });
+                out.innerHTML = buildDrillTable(['Mode / Source', 'In (₹)', 'Out (₹)', 'Net', 'Details'], Object.entries(map).map(([k, v]) => ({
+                    cells: [k, formatINR(v.inA), formatINR(v.outA), formatINR(v.inA - v.outA), [...v.details].join(', ') || '-'],
+                    items: v.items
+                })));
+            } else if (activeReport === 'payers') {
+                titleEl.textContent = 'Payer-wise Report (Click a row to drill down)';
+                const map = {};
+                txs.filter(t => t.type === 'expense').forEach(t => {
+                    const k = t.collector || 'Unspecified';
+                    if (!map[k]) map[k] = { total: 0, details: new Set(), items: [] };
+                    map[k].total += Number(t.outAmt || 0);
+                    if (t.details) map[k].details.add(t.details);
+                    map[k].items.push(t);
+                });
+                out.innerHTML = buildDrillTable(['Paid By', 'Total Paid', 'Details'], Object.entries(map).map(([k, v]) => ({
+                    cells: [k, formatINR(v.total), [...v.details].join(', ') || '-'],
+                    items: v.items
+                })));
+            } else if (activeReport === 'bearers') {
+                titleEl.textContent = 'Office Bearer Accounts (Click a row to drill down)';
+                const map = {};
+                state.bearers.forEach(b => map[b] = { collected: 0, advNet: 0, paid: 0, details: new Set(), items: [] });
+                txs.forEach(t => {
+                    if (t.type === 'income' && t.collector) {
+                        map[t.collector] = map[t.collector] || { collected: 0, advNet: 0, paid: 0, details: new Set(), items: [] };
+                        map[t.collector].collected += Number(t.inAmt || 0);
+                        if (t.details) map[t.collector].details.add(t.details);
+                        map[t.collector].items.push(t);
+                    }
+                    if (t.type === 'expense' && t.collector) {
+                        map[t.collector] = map[t.collector] || { collected: 0, advNet: 0, paid: 0, details: new Set(), items: [] };
+                        map[t.collector].paid += Number(t.outAmt || 0);
+                        if (t.details) map[t.collector].details.add(t.details);
+                        map[t.collector].items.push(t);
+                    }
+                    if (t.type === 'advance' && t.party) {
+                        map[t.party] = map[t.party] || { collected: 0, advNet: 0, paid: 0, details: new Set(), items: [] };
+                        map[t.party].advNet += Number(t.outAmt || 0) - Number(t.inAmt || 0);
+                        if (t.details) map[t.party].details.add(t.details);
+                        map[t.party].items.push(t);
+                    }
+                });
+                out.innerHTML = buildDrillTable(['Office Bearer', 'Collected', 'Net Advance', 'Exp Paid', 'Net Balance', 'Details'], Object.entries(map).map(([k, v]) => ({
+                    cells: [k, formatINR(v.collected), formatINR(v.advNet), formatINR(v.paid), formatINR(v.collected + v.advNet - v.paid), [...v.details].join(', ') || '-'],
+                    items: v.items
+                })));
+            } else {
+                titleEl.textContent = 'Member Receipts Report (Click a row to view receipt)';
+                const items = txs.filter(t => t.type === 'income');
+                if (!items.length) {
+                    out.innerHTML = '<p class="text-xs text-slate-400 py-4">No data available.</p>';
+                    return;
+                }
+                out.innerHTML = `
+                    <table class="w-full text-xs text-left border-collapse">
+                        <thead><tr class="bg-slate-100 text-slate-600 uppercase"><th class="p-2.5">Date</th><th class="p-2.5">Ref</th><th class="p-2.5">Member</th><th class="p-2.5">Towards</th><th class="p-2.5">Details</th><th class="p-2.5 text-right">Amount</th></tr></thead>
+                        <tbody class="divide-y divide-slate-100">
+                            ${items.map(t => `
+                                <tr class="hover:bg-emerald-50 cursor-pointer" onclick="openReceipt('${t.id}')">
+                                    <td class="p-2.5 whitespace-nowrap">${t.date || '-'}</td>
+                                    <td class="p-2.5 font-mono whitespace-nowrap">${t.ref}</td>
+                                    <td class="p-2.5 font-semibold text-slate-900">${t.party || '-'}</td>
+                                    <td class="p-2.5">${t.towards || '-'}</td>
+                                    <td class="p-2.5">${t.details || '-'}</td>
+                                    <td class="p-2.5 text-right font-bold text-emerald-700">${formatINR(t.inAmt)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+        }
+
+        function buildDrillTable(headers, rows) {
+            if (!rows.length) return '<p class="text-xs text-slate-400 py-4">No data available.</p>';
+            const colSpan = headers.length;
+            return `
+                <table class="w-full text-xs text-left border-collapse">
+                    <thead><tr class="bg-slate-100 text-slate-600 uppercase">${headers.map(h => `<th class="p-2.5">${h}</th>`).join('')}</tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                        ${rows.map((r, idx) => `
+                            <tr class="hover:bg-slate-50 cursor-pointer" onclick="toggleDrill('drill-${idx}')">
+                                ${r.cells.map((c, ci) => `<td class="p-2.5 ${ci === 0 ? 'font-semibold text-emerald-700' : ''}">${ci === 0 ? '▸ ' : ''}${c}</td>`).join('')}
+                            </tr>
+                            <tr id="drill-${idx}" class="hidden bg-slate-50/80">
+                                <td colspan="${colSpan}" class="p-3">
+                                    ${r.items.length ? `
+                                        <div class="overflow-x-auto bg-white border border-slate-200 rounded-xl">
+                                            <table class="w-full text-xs text-left border-collapse">
+                                                <thead>
+                                                    <tr class="bg-slate-100/90 text-slate-600 uppercase text-[10px]">
+                                                        <th class="px-3 py-2">Voucher / Ref</th>
+                                                        <th class="px-3 py-2">Date</th>
+                                                        <th class="px-3 py-2">Party / Event</th>
+                                                        <th class="px-3 py-2">Mode</th>
+                                                        <th class="px-3 py-2">Details</th>
+                                                        <th class="px-3 py-2 text-right">Amount</th>
+                                                        <th class="px-3 py-2 text-center">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody class="divide-y divide-slate-100">
+                                                    ${r.items.map(t => `
+                                                        <tr class="hover:bg-slate-50">
+                                                            <td class="px-3 py-2 font-mono font-semibold text-slate-700 whitespace-nowrap">${t.ref}</td>
+                                                            <td class="px-3 py-2 text-slate-500 whitespace-nowrap">${t.date || '-'}</td>
+                                                            <td class="px-3 py-2 font-medium text-slate-900">${t.party || t.towards || '-'}</td>
+                                                            <td class="px-3 py-2 text-slate-600">${t.mode || '-'}</td>
+                                                            <td class="px-3 py-2 text-slate-600">${t.details || '-'}</td>
+                                                            <td class="px-3 py-2 text-right font-bold whitespace-nowrap ${t.inAmt ? 'text-emerald-600' : 'text-rose-600'}">${t.inAmt ? '+' + formatINR(t.inAmt) : '−' + formatINR(t.outAmt)}</td>
+                                                            <td class="px-3 py-2 text-center whitespace-nowrap">
+                                                                <button onclick="event.stopPropagation(); openReceipt('${t.id}')" class="text-emerald-700 hover:underline font-semibold">View</button>
+                                                            </td>
+                                                        </tr>
+                                                    `).join('')}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    ` : '<p class="text-slate-400">No transactions.</p>'}
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        function toggleDrill(id) {
+            const el = document.getElementById(id);
+            if (el) el.classList.toggle('hidden');
+        }
+
+        // Receipt Modal
+        function openReceipt(id) {
+            const tx = state.transactions.find(t => t.id === id);
+            if (!tx) return;
+            currentReceiptTx = tx;
+            const s = state.settings;
+            const logo = document.getElementById('rcp-logo');
+            if (s.logo) { logo.src = s.logo; logo.classList.remove('hidden'); } else { logo.classList.add('hidden'); }
+            document.getElementById('rcp-group-name').textContent = s.groupName || '';
+            document.getElementById('rcp-period').textContent = 'Period: ' + (s.period || '');
+            document.getElementById('rcp-badge').textContent = tx.type === 'income' ? 'OFFICIAL RECEIPT' : (tx.type === 'expense' ? 'EXPENSE VOUCHER' : 'ADVANCE VOUCHER');
+            document.getElementById('rcp-ref').textContent = tx.ref;
+            document.getElementById('rcp-date').textContent = tx.date || '-';
+
+            let partyText = tx.party || '-';
+            if (tx.type === 'income' && tx.party) {
+                const m = state.members.find(x => x.name.toLowerCase() === tx.party.toLowerCase());
+                if (m && m.mobile) partyText = `${m.name} (${m.mobile})`;
+            }
+            document.getElementById('rcp-party-lbl').textContent = tx.type === 'income' ? 'Received From:' : (tx.type === 'expense' ? 'Paid To:' : 'Office Bearer:');
+            document.getElementById('rcp-party').textContent = partyText;
+            document.getElementById('rcp-towards').textContent = tx.towards || '-';
+            document.getElementById('rcp-mode').textContent = tx.mode || '-';
+            document.getElementById('rcp-by-lbl').textContent = tx.type === 'income' ? 'Received By:' : 'Paid / Handled By:';
+            document.getElementById('rcp-by').textContent = tx.collector || '-';
+            document.getElementById('rcp-details').textContent = tx.details || '-';
+            document.getElementById('rcp-amount').textContent = formatINR(tx.inAmt || tx.outAmt || 0);
+            document.getElementById('rcp-treasurer').textContent = s.treasurerName || '';
+
+            document.getElementById('receipt-modal').classList.remove('hidden');
+            document.getElementById('receipt-modal').classList.add('flex');
+        }
+
+        function closeReceiptModal() {
+            document.getElementById('receipt-modal').classList.add('hidden');
+            document.getElementById('receipt-modal').classList.remove('flex');
+        }
+
+        function copyReceiptText() {
+            if (!currentReceiptTx) return;
+            const tx = currentReceiptTx;
+            const text = `${state.settings.groupName}\nPeriod: ${state.settings.period}\nRef: ${tx.ref}\nDate: ${tx.date || '-'}\nParty: ${tx.party || '-'}\nTowards: ${tx.towards || '-'}\nMode: ${tx.mode || '-'}\nAmount: ${formatINR(tx.inAmt || tx.outAmt || 0)}\nDetails: ${tx.details || '-'}\nTreasurer: ${state.settings.treasurerName}`;
+            const fallback = () => {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); showToast('Receipt copied!'); } catch (e) { showToast('Copy failed'); }
+                document.body.removeChild(ta);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => showToast('Receipt copied!')).catch(fallback);
+            } else fallback();
+        }
+
+        function exportReceiptPDF() {
+            if (!currentReceiptTx) return;
+            const tx = currentReceiptTx;
+            const sanitize = s => (s || 'NA').replace(/[^a-zA-Z0-9_-]/g, '_');
+            let filename = `${tx.ref}.pdf`;
+            if (tx.type === 'income') filename = `${tx.ref}_${sanitize(tx.party)}.pdf`;
+            else if (tx.type === 'expense') filename = `${tx.ref}_${sanitize(tx.towards)}.pdf`;
+            else filename = `${tx.ref}_${sanitize(tx.date)}.pdf`;
+            exportSectionPDF('receipt-print-area', filename);
+        }
+
+        function exportSectionPDF(elementId, filename) {
+            const el = document.getElementById(elementId);
+            if (!el) return showToast('Nothing to export');
+            if (typeof html2pdf === 'undefined') {
+                showToast('Opening Print / Save as PDF...');
+                return window.print();
+            }
+            try {
+                html2pdf().from(el).set({
+                    margin: 0.4,
+                    filename,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true },
+                    jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+                }).save().catch(() => {
+                    showToast('Opening Print / Save as PDF...');
+                    window.print();
+                });
+            } catch (e) {
+                showToast('Opening Print / Save as PDF...');
+                window.print();
+            }
+        }
+
+        // Google Sheets Sync Only
+        function connectGoogleSheets() {
+            const clientId = document.getElementById('client-id-input').value.trim();
+            const sheetId = document.getElementById('sheet-id-input').value.trim();
+            if (!clientId) return showToast('Paste your Google OAuth Client ID first');
+            state.settings.clientId = clientId;
+            state.settings.sheetId = sheetId;
+            saveState();
+
+            if (!window.google || !google.accounts || !google.accounts.oauth2) {
+                return showToast('Google Sign-In library not loaded yet');
+            }
+            const client = google.accounts.oauth2.initTokenClient({
+                client_id: clientId,
+                scope: 'https://www.googleapis.com/auth/spreadsheets',
+                callback: (resp) => {
+                    if (resp.access_token) {
+                        accessToken = resp.access_token;
+                        document.getElementById('sheet-status-badge').textContent = 'Sheets: Connected';
+                        syncToGoogleSheetNow();
+                    } else {
+                        showToast('Google authorization failed');
+                    }
+                }
+            });
+            client.requestAccessToken();
+        }
+
+        function scheduleSheetSync() {
+            if (!accessToken) return;
+            clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => syncToGoogleSheetNow(), 1500);
+        }
+
+        async function syncToGoogleSheetNow() {
+            if (!accessToken) return showToast('Click Connect Sheets in Master Setup first');
+            try {
+                const headers = { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' };
+                if (!state.settings.sheetId) {
+                    const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({
+                            properties: { title: `${state.settings.groupName} Treasurer Ledger (${state.settings.period})` },
+                            sheets: ['Ledger', 'Members', 'Event_Summary', 'Source_Summary', 'Office_Bearers'].map(t => ({ properties: { title: t } }))
+                        })
+                    });
+                    const created = await createRes.json();
+                    if (!created.spreadsheetId) throw new Error('Create failed');
+                    state.settings.sheetId = created.spreadsheetId;
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    renderApp();
+                }
+
+                let bal = 0;
+                const ledgerRows = [['Date', 'Ref', 'Type', 'Event/Towards', 'Party', 'Category', 'Mode', 'In', 'Out', 'Balance', 'Collector/Payer', 'Haste', 'Details']];
+                state.transactions.forEach(t => {
+                    bal += Number(t.inAmt || 0) - Number(t.outAmt || 0);
+                    ledgerRows.push([t.date || '', t.ref, t.type, t.towards || '', t.party || '', t.category || '', t.mode || '', t.inAmt || 0, t.outAmt || 0, bal, t.collector || '', t.haste || '', t.details || '']);
+                });
+                const memberRows = [['Name', 'Mobile'], ...state.members.map(m => [m.name, m.mobile || ''])];
+
+                await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchClear`, {
+                    method: 'POST', headers,
+                    body: JSON.stringify({ ranges: ['Ledger', 'Members', 'Event_Summary', 'Source_Summary', 'Office_Bearers'] })
+                });
+
+                await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchUpdate`, {
+                    method: 'POST', headers,
+                    body: JSON.stringify({
+                        valueInputOption: 'USER_ENTERED',
+                        data: [
+                            { range: 'Ledger!A1', values: ledgerRows },
+                            { range: 'Members!A1', values: memberRows }
+                        ]
+                    })
+                });
+                const now = new Date().toTimeString().slice(0, 5);
+                document.getElementById('sheet-status-badge').textContent = 'Synced ' + now;
+                showToast('Synced to Google Sheet');
+            } catch (e) {
+                showToast('Sheet sync error — reconnect if token expired');
+            }
+        }
+
+        window.addEventListener('unhandledrejection', (e) => {
+            e.preventDefault();
+            console.warn('Suppressed unhandled rejection:', e.reason);
+        });
+
+        window.onload = function () {
+            renderApp();
+            checkAppLock();
+        };
+    </script>
+</body>
+</html>
