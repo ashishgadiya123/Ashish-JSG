@@ -51,6 +51,7 @@
             </div>
             <div class="flex items-center gap-2 shrink-0">
                 <span id="sheet-status-badge" class="hidden sm:inline-block text-[11px] px-2.5 py-1 rounded-full bg-slate-700 text-slate-200 font-medium">Sheets: Offline</span>
+                <button onclick="pullFromGoogleSheet()" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition">Pull Sheet</button>
                 <button onclick="syncToGoogleSheetNow()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition">Sync Sheet</button>
             </div>
         </div>
@@ -178,7 +179,8 @@
                 </div>
                 <div class="mt-3 flex flex-wrap gap-2">
                     <button onclick="connectGoogleSheets()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2 rounded-xl">Connect Sheets</button>
-                    <button onclick="syncToGoogleSheetNow()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Sync Now</button>
+                    <button onclick="pullFromGoogleSheet()" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-4 py-2 rounded-xl">Pull from Sheet</button>
+                    <button onclick="syncToGoogleSheetNow()" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2 rounded-xl">Push to Sheet</button>
                 </div>
             </div>
 
@@ -1332,13 +1334,72 @@
                     if (resp.access_token) {
                         accessToken = resp.access_token;
                         document.getElementById('sheet-status-badge').textContent = 'Sheets: Connected';
-                        syncToGoogleSheetNow();
+                        if (state.settings.sheetId) pullFromGoogleSheet();
+                        else syncToGoogleSheetNow();
                     } else {
                         showToast('Google authorization failed');
                     }
                 }
             });
             client.requestAccessToken();
+        }
+
+        async function pullFromGoogleSheet() {
+            if (!accessToken) return showToast('Click Connect Sheets first');
+            if (!state.settings.sheetId) return showToast('Enter your Google Sheet ID first');
+            try {
+                const headers = { Authorization: 'Bearer ' + accessToken };
+                const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchGet?ranges=Ledger!A2:M&ranges=Members!A2:B`, { headers });
+                const data = await res.json();
+                if (!data.valueRanges) throw new Error('Could not read sheet');
+
+                const ledgerVals = (data.valueRanges[0] && data.valueRanges[0].values) || [];
+                const memberVals = (data.valueRanges[1] && data.valueRanges[1].values) || [];
+
+                let maxRcp = state.seq.rcp || 0, maxExp = state.seq.exp || 0, maxAdv = state.seq.adv || 0;
+                state.transactions = ledgerVals.filter(r => r && (r[1] || r[0])).map((r, i) => {
+                    const ref = r[1] || `IMP-${i + 1}`;
+                    const num = parseInt(String(ref).split('-')[1], 10) || 0;
+                    if (ref.startsWith('RCP-')) maxRcp = Math.max(maxRcp, num);
+                    if (ref.startsWith('EXP-')) maxExp = Math.max(maxExp, num);
+                    if (ref.startsWith('ADV-')) maxAdv = Math.max(maxAdv, num);
+                    const type = (r[2] || 'income').toLowerCase();
+                    const inAmt = Number(String(r[7] || 0).replace(/[^0-9.-]/g, '')) || 0;
+                    const outAmt = Number(String(r[8] || 0).replace(/[^0-9.-]/g, '')) || 0;
+                    return {
+                        id: 'tx_s_' + i + '_' + ref,
+                        date: r[0] || '',
+                        ref,
+                        type,
+                        towards: r[3] || '',
+                        party: r[4] || '',
+                        category: r[5] || '',
+                        mode: r[6] || '',
+                        inAmt,
+                        outAmt,
+                        collector: r[10] || '',
+                        haste: r[11] || '',
+                        details: r[12] || '',
+                        advDir: type === 'advance' ? (outAmt > 0 ? 'given' : 'returned') : ''
+                    };
+                });
+                state.seq = { rcp: maxRcp, exp: maxExp, adv: maxAdv };
+
+                if (memberVals.length) {
+                    state.members = memberVals.filter(r => r[0]).map(r => ({
+                        name: String(r[0]).trim(),
+                        mobile: r[1] ? String(r[1]).trim() : ''
+                    }));
+                }
+
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                renderApp();
+                const now = new Date().toTimeString().slice(0, 5);
+                document.getElementById('sheet-status-badge').textContent = 'Pulled ' + now;
+                showToast(`Loaded ${state.transactions.length} entries & ${state.members.length} members from Sheet`);
+            } catch (e) {
+                showToast('Could not pull from Sheet — check Sheet ID & permissions');
+            }
         }
 
         function scheduleSheetSync() {
