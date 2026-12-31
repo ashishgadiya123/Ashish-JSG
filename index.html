@@ -1349,12 +1349,13 @@
             if (!state.settings.sheetId) return showToast('Enter your Google Sheet ID first');
             try {
                 const headers = { Authorization: 'Bearer ' + accessToken };
-                const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchGet?ranges=Ledger!A2:M&ranges=Members!A2:B`, { headers });
+                const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchGet?ranges=Ledger!A2:M&ranges=Members!A2:B&ranges=Masters!A2:B`, { headers });
                 const data = await res.json();
                 if (!data.valueRanges) throw new Error('Could not read sheet');
 
                 const ledgerVals = (data.valueRanges[0] && data.valueRanges[0].values) || [];
                 const memberVals = (data.valueRanges[1] && data.valueRanges[1].values) || [];
+                const masterVals = (data.valueRanges[2] && data.valueRanges[2].values) || [];
 
                 let maxRcp = state.seq.rcp || 0, maxExp = state.seq.exp || 0, maxAdv = state.seq.adv || 0;
                 state.transactions = ledgerVals.filter(r => r && (r[1] || r[0])).map((r, i) => {
@@ -1392,11 +1393,27 @@
                     }));
                 }
 
+                if (masterVals.length) {
+                    const loaded = { feeTypes: [], events: [], categories: [], bearers: [], modes: [] };
+                    masterVals.forEach(r => {
+                        const k = String(r[0] || '').trim();
+                        const v = String(r[1] || '').trim();
+                        if (!k || !v) return;
+                        if (k === 'groupName') state.settings.groupName = v;
+                        else if (k === 'treasurerName') state.settings.treasurerName = v;
+                        else if (k === 'period') state.settings.period = v;
+                        else if (loaded[k]) loaded[k].push(v);
+                    });
+                    Object.keys(loaded).forEach(k => {
+                        if (loaded[k].length) state[k] = loaded[k];
+                    });
+                }
+
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 renderApp();
                 const now = new Date().toTimeString().slice(0, 5);
                 document.getElementById('sheet-status-badge').textContent = 'Pulled ' + now;
-                showToast(`Loaded ${state.transactions.length} entries & ${state.members.length} members from Sheet`);
+                showToast(`Loaded ${state.transactions.length} entries, ${state.members.length} members & masters from Sheet`);
             } catch (e) {
                 showToast('Could not pull from Sheet — check Sheet ID & permissions');
             }
@@ -1418,7 +1435,7 @@
                         headers,
                         body: JSON.stringify({
                             properties: { title: `${state.settings.groupName} Treasurer Ledger (${state.settings.period})` },
-                            sheets: ['Ledger', 'Members', 'Event_Summary', 'Source_Summary', 'Office_Bearers'].map(t => ({ properties: { title: t } }))
+                            sheets: ['Ledger', 'Members', 'Masters', 'Event_Summary', 'Source_Summary', 'Office_Bearers'].map(t => ({ properties: { title: t } }))
                         })
                     });
                     const created = await createRes.json();
@@ -1426,6 +1443,17 @@
                     state.settings.sheetId = created.spreadsheetId;
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                     renderApp();
+                } else {
+                    // Ensure 'Masters' tab exists on older spreadsheets
+                    const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}?fields=sheets.properties.title`, { headers });
+                    const meta = await metaRes.json();
+                    const titles = (meta.sheets || []).map(s => s.properties.title);
+                    if (!titles.includes('Masters')) {
+                        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}:batchUpdate`, {
+                            method: 'POST', headers,
+                            body: JSON.stringify({ requests: [{ addSheet: { properties: { title: 'Masters' } } }] })
+                        });
+                    }
                 }
 
                 let bal = 0;
@@ -1435,10 +1463,21 @@
                     ledgerRows.push([t.date || '', t.ref, t.type, t.towards || '', t.party || '', t.category || '', t.mode || '', t.inAmt || 0, t.outAmt || 0, bal, t.collector || '', t.haste || '', t.details || '']);
                 });
                 const memberRows = [['Name', 'Mobile'], ...state.members.map(m => [m.name, m.mobile || ''])];
+                const masterRows = [
+                    ['Type', 'Value'],
+                    ['groupName', state.settings.groupName || ''],
+                    ['treasurerName', state.settings.treasurerName || ''],
+                    ['period', state.settings.period || ''],
+                    ...state.feeTypes.map(v => ['feeTypes', v]),
+                    ...state.events.map(v => ['events', v]),
+                    ...state.categories.map(v => ['categories', v]),
+                    ...state.bearers.map(v => ['bearers', v]),
+                    ...state.modes.map(v => ['modes', v])
+                ];
 
                 await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchClear`, {
                     method: 'POST', headers,
-                    body: JSON.stringify({ ranges: ['Ledger', 'Members', 'Event_Summary', 'Source_Summary', 'Office_Bearers'] })
+                    body: JSON.stringify({ ranges: ['Ledger', 'Members', 'Masters', 'Event_Summary', 'Source_Summary', 'Office_Bearers'] })
                 });
 
                 await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${state.settings.sheetId}/values:batchUpdate`, {
@@ -1447,13 +1486,14 @@
                         valueInputOption: 'USER_ENTERED',
                         data: [
                             { range: 'Ledger!A1', values: ledgerRows },
-                            { range: 'Members!A1', values: memberRows }
+                            { range: 'Members!A1', values: memberRows },
+                            { range: 'Masters!A1', values: masterRows }
                         ]
                     })
                 });
                 const now = new Date().toTimeString().slice(0, 5);
                 document.getElementById('sheet-status-badge').textContent = 'Synced ' + now;
-                showToast('Synced to Google Sheet');
+                showToast('Synced Ledger, Members & Masters to Google Sheet');
             } catch (e) {
                 showToast('Sheet sync error — reconnect if token expired');
             }
